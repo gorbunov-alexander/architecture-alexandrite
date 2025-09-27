@@ -1,0 +1,82 @@
+@startuml Sequence_Caching_Operations
+!theme plain
+title Диаграмма последовательности операций чтения и записи заказов с кешированием
+
+actor User
+participant "CRM Frontend" as Frontend
+participant "CRM API" as API
+participant "Cache (Redis)" as Cache
+database "Database" as DB
+
+group Чтение списка заказов (Cache Hit)
+    User -> Frontend: Запрос списка заказов
+    activate Frontend
+    Frontend -> API: GET /api/orders?status=active
+    activate API
+    API -> Cache: GET orders:active:list
+    activate Cache
+    Cache --> API: CACHE HIT: [order1, order2, ...]
+    deactivate Cache
+    API --> Frontend: 200 OK: orders list
+    deactivate API
+    Frontend --> User: Отображение списка заказов
+    deactivate Frontend
+end
+
+group Чтение списка заказов (Cache Miss)
+    User -> Frontend: Запрос архивных заказов
+    activate Frontend
+    Frontend -> API: GET /api/orders?status=archived
+    activate API
+    API -> Cache: GET orders:archived:list
+    activate Cache
+    Cache --> API: CACHE MISS: null
+    deactivate Cache
+    API -> DB: SELECT * FROM orders WHERE status='archived'
+    activate DB
+    DB --> API: archived orders data
+    deactivate DB
+    API -> Cache: SET orders:archived:list [data]\nTTL=300
+    activate Cache
+    Cache --> API: OK
+    deactivate Cache
+    API --> Frontend: 200 OK: archived orders
+    deactivate API
+    Frontend --> User: Отображение архивных заказов
+    deactivate Frontend
+end
+
+group Изменение статуса заказа
+    User -> Frontend: Изменить статус заказа ORD-123
+    activate Frontend
+    Frontend -> API: PUT /api/orders/ORD-123\n{status:'MANUFACTURING_APPROVED'}
+    activate API
+    API -> DB: UPDATE orders SET status='MANUFACTURING_APPROVED'\nWHERE id='ORD-123'
+    activate DB
+    DB --> API: 1 row updated
+    deactivate DB
+
+    note right of API: Программная инвалидация\nсвязанных ключей
+
+    API -> Cache: DEL orders:active:list
+    activate Cache
+    Cache --> API: OK
+    deactivate Cache
+
+    API -> Cache: DEL orders:pending:list
+    activate Cache
+    Cache --> API: OK
+    deactivate Cache
+
+    API -> Cache: DEL order:ORD-123:details
+    activate Cache
+    Cache --> API: OK
+    deactivate Cache
+
+    API --> Frontend: 200 OK: order updated
+    deactivate API
+    Frontend --> User: Статус заказа обновлен
+    deactivate Frontend
+end
+
+@enduml
